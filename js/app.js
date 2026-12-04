@@ -49,6 +49,7 @@
   // ---------- State ----------
   const state = {
     sel: null,
+    picked: false,
     panel: null,
     expanded: new Set(),
     mode: 'uses',
@@ -56,20 +57,14 @@
     view: 'focus',
     profs: new Set(PROF_IDS),
   };
-  try {
-    const saved = JSON.parse(localStorage.getItem('gls_craft_profs') || 'null');
-    if (Array.isArray(saved)) state.profs = new Set(saved.filter((p) => PROFS[p]));
-  } catch (e) { /* storage unavailable */ }
 
-  const profOn = (r) => state.profs.has(r.p);
-
-  function saveProfs() {
-    try { localStorage.setItem('gls_craft_profs', JSON.stringify([...state.profs])); } catch (e) { /* ignore */ }
-  }
+  // No professions selected means no filter: show everything.
+  const profOn = (r) => state.profs.size === 0 || state.profs.has(r.p);
+  const allOn = () => state.profs.size === PROF_IDS.length;
 
   function writeHash(push) {
     const h = [];
-    if (state.sel) h.push((keyKind(state.sel) === 'i' ? 'item=' : 'spell=') + keyId(state.sel));
+    if (state.sel && state.picked) h.push((keyKind(state.sel) === 'i' ? 'item=' : 'spell=') + keyId(state.sel));
     if (state.mode !== 'uses') h.push('m=' + state.mode);
     if (state.depth !== 1) h.push('d=' + state.depth);
     if (state.view === 'whole') h.push('v=whole');
@@ -81,11 +76,11 @@
 
   function readHash() {
     const q = new URLSearchParams(location.hash.slice(1));
-    if (q.get('item') && ITEMS[q.get('item')]) state.sel = 'i' + q.get('item');
-    else if (q.get('spell') && recipeById.has(+q.get('spell'))) state.sel = 's' + q.get('spell');
+    if (q.get('item') && ITEMS[q.get('item')]) { state.sel = 'i' + q.get('item'); state.picked = true; }
+    else if (q.get('spell') && recipeById.has(+q.get('spell'))) { state.sel = 's' + q.get('spell'); state.picked = true; }
     state.mode = ['uses', 'source', 'both'].includes(q.get('m')) ? q.get('m') : 'uses';
     state.depth = q.get('d') === '2' ? 2 : 1;
-    state.view = q.get('v') === 'whole' ? 'whole' : 'focus';
+    state.view = q.get('v') === 'whole' || !(q.get('item') || q.get('spell')) ? 'whole' : 'focus';
     if (q.has('p')) state.profs = new Set(q.get('p').split('.').filter((p) => PROFS[p]));
   }
 
@@ -175,32 +170,22 @@
   bindSeg('#mode', 'mode', (v) => v);
   bindSeg('#depth', 'depth', (v) => +v);
 
+  $('#back').addEventListener('click', () => { state.view = 'whole'; render(true); });
   $('#wholemap').addEventListener('click', () => {
     state.view = state.view === 'whole' ? 'focus' : 'whole';
     render(true);
   });
-  $('#profAll').addEventListener('click', () => { state.profs = new Set(PROF_IDS); saveProfs(); render(false); });
-  $('#profNone').addEventListener('click', () => { state.profs = new Set(); saveProfs(); render(false); });
+  $('#profAll').addEventListener('click', () => { state.profs = new Set(PROF_IDS); render(false); });
+  $('#profNone').addEventListener('click', () => { state.profs = new Set(); render(false); });
 
-  let chipTimer = null;
   $('#profs').addEventListener('click', (e) => {
     const c = e.target.closest('.chip');
     if (!c) return;
-    clearTimeout(chipTimer);
-    chipTimer = setTimeout(() => {
-      const p = c.dataset.p;
-      if (state.profs.has(p)) state.profs.delete(p); else state.profs.add(p);
-      saveProfs();
-      render(false);
-    }, 220);
-  });
-  $('#profs').addEventListener('dblclick', (e) => {
-    const c = e.target.closest('.chip');
-    if (!c) return;
-    clearTimeout(chipTimer);
-    state.profs = new Set([c.dataset.p]);
-    saveProfs();
-    render(false);
+    const p = c.dataset.p;
+    if (allOn()) state.profs = new Set([p]);
+    else if (state.profs.has(p)) state.profs.delete(p);
+    else state.profs.add(p);
+    render(false, false, state.view === 'focus');
   });
 
   // Children of a node in one direction: +1 = what it crafts, -1 = what it is made from.
@@ -215,7 +200,6 @@
   function resetExpansion() {
     state.expanded = new Set(state.sel ? [state.sel] : []);
     state.panel = null;
-    lastPos.clear();
     if (state.depth === 2 && state.sel) {
       const sides = state.mode === 'both' ? [1, -1] : state.mode === 'uses' ? [1] : [-1];
       sides.forEach((s) => childKeys(state.sel, s).forEach((k) => state.expanded.add(k)));
@@ -225,6 +209,7 @@
   function select(key) {
     if (!key) return;
     state.sel = key;
+    state.picked = true;
     state.view = 'focus';
     resetExpansion();
     render(true);
@@ -262,7 +247,6 @@
 
   let sim = null;
   let curNodes = [];
-  const lastPos = new Map();
   const tip = $('#tip');
 
   function fit(animate) {
@@ -278,8 +262,12 @@
       y1 = Math.max(y1, n.y + n.r + 8);
     });
     const w = Math.max(1, x1 - x0); const h = Math.max(1, y1 - y0);
-    const k = Math.min(1.6, (box.width - pad * 2) / w, (box.height - pad * 2) / h);
-    const t = d3.zoomIdentity.translate(box.width / 2 - k * (x0 + w / 2), box.height / 2 - k * (y0 + h / 2)).scale(k);
+    // Item view never shrinks below readable text: long lists start at the top and scroll.
+    const minK = state.view === 'focus' ? 1 : 0.05;
+    const fitK = Math.min(1.6, (box.width - pad * 2) / w, (box.height - pad * 2) / h);
+    const k = Math.max(minK, fitK);
+    const ty = fitK < minK ? pad - k * y0 : box.height / 2 - k * (y0 + h / 2);
+    const t = d3.zoomIdentity.translate(box.width / 2 - k * (x0 + w / 2), ty).scale(k);
     (animate ? svg.transition().duration(400) : svg).call(zoom.transform, t);
   }
 
@@ -398,6 +386,39 @@
     return 'M' + sx + ',' + sy + 'C' + mx + ',' + sy + ' ' + mx + ',' + ty + ' ' + tx + ',' + ty;
   }
 
+  // Item view layout: one column per step, children grouped beside their parent,
+  // sorted by profession then name, never overlapping.
+  function layoutFocus(nodes, byKey) {
+    const GAP = 30;
+    const COLX = 320;
+    const profName = (n) => (n.prof && PROFS[n.prof] ? PROFS[n.prof].n : '~');
+    const cols = new Map();
+    nodes.forEach((n) => {
+      const c = n.center ? 0 : n.side * n.depth;
+      if (!cols.has(c)) cols.set(c, []);
+      cols.get(c).push(n);
+      n.x = c * COLX;
+      n.y = 0;
+    });
+    [...cols.keys()].filter((c) => c !== 0).sort((a, b) => Math.abs(a) - Math.abs(b)).forEach((c) => {
+      const list = cols.get(c);
+      list.forEach((n) => { const par = byKey.get(n.parent); n.py = par ? par.y : 0; });
+      list.sort((a, b) => a.py - b.py || profName(a).localeCompare(profName(b)) || keyName(a.key).localeCompare(keyName(b.key)));
+      const groups = new Map();
+      list.forEach((n) => { if (!groups.has(n.parent)) groups.set(n.parent, []); groups.get(n.parent).push(n); });
+      groups.forEach((g) => g.forEach((n, i) => { n.want = n.py + (i - (g.length - 1) / 2) * GAP; }));
+      let prev = null;
+      let drift = 0;
+      list.forEach((n) => {
+        n.y = prev ? Math.max(n.want, prev.y + Math.max(GAP, prev.r + n.r + 8)) : n.want;
+        drift += n.y - n.want;
+        prev = n;
+      });
+      const shift = drift / list.length;
+      list.forEach((n) => { n.y -= shift; });
+    });
+  }
+
   function draw(graph) {
     if (sim) sim.stop();
     const whole = state.view === 'whole';
@@ -406,54 +427,20 @@
     const byKey = new Map(nodes.map((n) => [n.key, n]));
     links.forEach((l) => { l.source = byKey.get(l.source); l.target = byKey.get(l.target); });
 
-    // Starting positions make the layout settle quickly and consistently.
-    const colX = 300;
-    const perCol = {};
-    nodes.forEach((n) => {
-      if (whole) { n.x = (Math.random() - 0.5) * 800; n.y = (Math.random() - 0.5) * 800; return; }
-      const col = n.side * n.depth;
-      perCol[col] = (perCol[col] || 0) + 1;
-      n.x = col * colX;
-      n.y = perCol[col] * 30;
-      if (n.center) { n.fx = 0; n.fy = 0; }
-    });
-    if (!whole) {
-      const counts = {};
-      nodes.forEach((n) => { const col = n.side * n.depth; counts[col] = (counts[col] || 0) + 1; });
-      nodes.forEach((n) => { if (!n.center) n.y -= ((counts[n.side * n.depth] + 1) * 30) / 2; });
-      // Keep nodes where they were before an expand/collapse; new children start beside their parent.
-      const sorted = nodes.slice().sort((a, b) => a.depth - b.depth);
-      const kidN = {};
-      sorted.forEach((n) => {
-        n.ty = 0;
-        const old = lastPos.get(n.key);
-        const par = n.parent ? lastPos.get(n.parent) || byKey.get(n.parent) : null;
-        if (old) { n.x = old.x; n.y = old.y; n.ty = old.y; }
-        else if (par && lastPos.size) {
-          kidN[n.parent] = (kidN[n.parent] || 0) + 1;
-          n.x = par.x + n.side * colX;
-          n.y = par.y + (kidN[n.parent] - 1) * 28;
-          n.ty = par.y;
-        }
-      });
-    }
-
-    sim = d3.forceSimulation(nodes).stop();
     if (whole) {
-      sim.force('link', d3.forceLink(links).distance(45).strength(0.4))
+      nodes.forEach((n) => { n.x = (Math.random() - 0.5) * 800; n.y = (Math.random() - 0.5) * 800; });
+      sim = d3.forceSimulation(nodes).stop()
+        .force('link', d3.forceLink(links).distance(45).strength(0.4))
         .force('charge', d3.forceManyBody().strength(-70).distanceMax(500))
         .force('collide', d3.forceCollide((n) => n.r + 2))
         .force('x', d3.forceX(0).strength(0.03))
         .force('y', d3.forceY(0).strength(0.03));
+      const ticks = nodes.length > 1500 ? 220 : 320;
+      for (let i = 0; i < ticks; i++) sim.tick();
     } else {
-      sim.force('x', d3.forceX((n) => n.side * n.depth * colX).strength(0.9))
-        .force('y', d3.forceY((n) => n.ty || 0).strength(lastPos.size ? 0.06 : 0.02))
-        .force('collide', d3.forceCollide((n) => n.r + 9).strength(0.9))
-        .force('link', d3.forceLink(links).distance(colX).strength(0.02));
+      sim = null;
+      layoutFocus(nodes, byKey);
     }
-    const ticks = whole ? 320 : 220;
-    for (let i = 0; i < ticks; i++) sim.tick();
-    if (!whole) nodes.forEach((n) => lastPos.set(n.key, { x: n.x, y: n.y }));
 
     // Links
     const link = gLinks.selectAll('path').data(links, (d) => d.source.key + '>' + d.target.key + '>' + d.recipe.id)
@@ -464,7 +451,9 @@
       .attr('marker-end', whole ? 'url(#arrow)' : null);
 
     // Quantity labels on focus links
-    const qty = gQty.selectAll('text').data(whole ? [] : links.filter((l) => l.qty > 1 && (l.source.center || l.target.center)))
+    // Quantity sits on the line right where it meets the item it belongs to.
+    links.forEach((l) => { l.child = l.target.depth > l.source.depth || l.source.center ? l.target : l.source; });
+    const qty = gQty.selectAll('text').data(whole ? [] : links.filter((l) => l.qty > 1))
       .join('text').attr('class', 'qty').attr('text-anchor', 'middle').text((d) => '×' + d.qty);
 
     // Nodes
@@ -490,11 +479,12 @@
 
     function paint() {
       link.attr('d', edgePath);
-      qty.attr('x', (d) => (d.source.x + d.target.x) / 2).attr('y', (d) => (d.source.y + d.target.y) / 2 - 4);
+      qty.attr('x', (d) => (d.child === d.target ? d.target.x - d.target.r - 14 : d.source.x + d.source.r + 14))
+        .attr('y', (d) => d.child.y - 5);
       node.attr('transform', (d) => 'translate(' + d.x + ',' + d.y + ')');
     }
     paint();
-    sim.on('tick', paint);
+    if (sim) sim.on('tick', paint);
 
     // Interaction
     const neighbors = new Map();
@@ -523,10 +513,14 @@
         else { state.panel = d.key; renderPanel(); }
       });
 
-    node.call(d3.drag()
-      .on('start', (e, d) => { if (!e.active) sim.alphaTarget(0.2).restart(); d.fx = d.x; d.fy = d.y; })
-      .on('drag', (e, d) => { d.fx = e.x; d.fy = e.y; })
-      .on('end', (e, d) => { if (!e.active) sim.alphaTarget(0); if (!d.center || whole) { d.fx = null; d.fy = null; } }));
+    if (whole) {
+      node.call(d3.drag()
+        .on('start', (e, d) => { if (!e.active) sim.alphaTarget(0.2).restart(); d.fx = d.x; d.fy = d.y; })
+        .on('drag', (e, d) => { d.fx = e.x; d.fy = e.y; })
+        .on('end', (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+    } else {
+      node.call(d3.drag().on('drag', (e, d) => { d.x = e.x; d.y = e.y; paint(); }));
+    }
   }
 
   function showTip(e, d) {
@@ -638,7 +632,7 @@
       recs.forEach((r) => { counts[r.p] = (counts[r.p] || 0) + 1; });
     }
     $('#profs').innerHTML = PROF_IDS.map((id) =>
-      '<span class="chip' + (state.profs.has(id) ? '' : ' off') + '" data-p="' + id + '" title="' + esc(PROFS[id].n) + '">' +
+      '<span class="chip' + (state.profs.size === 0 || state.profs.has(id) ? '' : ' off') + '" data-p="' + id + '" title="' + esc(PROFS[id].n) + '">' +
       '<span class="dot" style="background:' + profColor(id) + '"></span>' + esc(PROFS[id].n) +
       ' <span class="n">' + (counts[id] || 0) + '</span></span>').join('');
   }
@@ -647,6 +641,8 @@
     document.querySelectorAll('#mode button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.mode));
     document.querySelectorAll('#depth button').forEach((b) => b.classList.toggle('on', +b.dataset.v === state.depth));
     $('#wholemap').classList.toggle('on', state.view === 'whole');
+    $('#back').hidden = state.view === 'whole';
+    $('#wholemap').hidden = state.view === 'whole' && !state.picked;
     $('#wholemap').textContent = state.view === 'whole' ? 'Back to item' : 'Whole map';
   }
 
@@ -680,9 +676,11 @@
     }
     const g = buildFocus();
     draw(g);
-    const only = g.nodes.length <= 1 && state.expanded.has(state.sel);
+    const only = g.nodes.length <= 1;
     empty.hidden = !only && !g.capped;
-    if (only) {
+    if (only && !state.expanded.has(state.sel)) {
+      empty.textContent = 'Click ' + keyName(state.sel) + ' to open it again, or use \u2190 Back to map.';
+    } else if (only) {
       const dir = state.mode === 'uses' ? 'is not used in any recipe' : state.mode === 'source' ? 'is not crafted' : 'has no recipes';
       empty.textContent = keyName(state.sel) + ' ' + dir + ' for the enabled professions.';
     } else if (g.capped) {

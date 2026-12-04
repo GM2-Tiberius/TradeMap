@@ -6,12 +6,12 @@ It's a static site with no server or build step, and it's hosted free on GitHub 
 
 ## Features
 
-- **Used in / Made from / Both**: what an item feeds into, what it's made from, or both. Recipes it's used in flow to the right and the materials it's made from sit to the left.
-- **1 step / 2 steps**: follow the chain one more step (Linen Cloth > Bolt of Linen Cloth > Linen Bag).
-- **Profession filters**: click a chip to toggle it. Double-click to show only that profession. Your filter choice is saved in the browser.
-- **Whole map**: every recipe for the enabled professions as one network, like a citation map.
-- **Side panel**: the same recipes as text, with skill levels (orange / green / gray) and reagent counts. Every item name is clickable.
-- **Shareable links**: the URL holds the current item and filters, e.g. `#item=2589&p=129.197`.
+- **Opens on the whole map**: every recipe for every profession as one network. Hover to see connections, click an item to open it.
+- **Profession filters**: with everything showing, your first click shows only that profession. More clicks add or remove professions. **All** and **None** reset it (none selected means no filter).
+- **Item view**: the item sits on the left, with what it crafts in a column to the right, grouped by profession. Click any item to open or close its own recipes in place (**+** can open, **−** is open). **Back to map** returns to the whole map for your selected professions.
+- **Used in / Made from / Both** and **1 step / 2 steps** change what the item view starts with.
+- **Side panel**: the clicked item's recipes as text, with skill levels (orange / green / gray) and reagent counts. Every item name is clickable.
+- **Shareable links**: the URL holds the current item and filters, and the browser's back button works.
 - Press `/` to jump to search.
 
 ## Project layout

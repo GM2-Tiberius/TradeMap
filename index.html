@@ -33,12 +33,13 @@
   <div id="profs"></div>
   <button class="link" id="profAll">All</button>
   <button class="link" id="profNone">None</button>
-  <span class="hint">Click to toggle, double-click to show only that one. On the map, click a node to open or close it.</span>
+  <span class="hint">First click shows only that profession, more clicks add or remove. On the map, click an item to open or close it.</span>
 </nav>
 
 <main>
   <section id="graphwrap">
     <svg id="graph"></svg>
+    <button id="back" class="btn" hidden title="Back to the map of every recipe for the selected professions">&larr; Back to map</button>
     <div id="zoom">
       <button id="zin" title="Zoom in">+</button>
       <button id="zout" title="Zoom out">&minus;</button>
