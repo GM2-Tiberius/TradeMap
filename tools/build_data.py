@@ -40,6 +40,8 @@ PROFESSIONS = {
     129: ("First Aid", "#e85a5a"),
     356: ("Fishing", "#4a86e8"),
     40: ("Poisons", "#55d68a"),
+    182: ("Herbalism", "#3fd1a0"),
+    393: ("Skinning", "#d98c6a"),
 }
 
 # SpellEffect.Effect values that produce an item.
@@ -105,17 +107,14 @@ def main():
     spell_names = load(args.csv_folder, "SpellName")
     items_sparse = load(args.csv_folder, "ItemSparse")
 
-    # Profession list: known IDs, plus any SkillLine in the profession/secondary categories
-    # (catches new Forever skill lines if Blizzard adds any).
+    # Profession list. Forever also has empty duplicate skill lines (2937+), racials and
+    # riding in the same categories, so only the known IDs are used.
     profs = {sid: {"n": n, "c": c} for sid, (n, c) in PROFESSIONS.items()}
     for row in skill_lines:
         sid = num(row.get("id"))
-        cat = num(row.get("categoryid"))
         name = first(row, "displayname_lang", "displayname")
         if sid in profs and name:
             profs[sid]["n"] = name
-        elif cat in (9, 11) and name and sid not in profs:
-            profs[sid] = {"n": name, "c": color_for(sid)}
 
     spell_name = {num(r.get("id")): first(r, "name_lang", "name") for r in spell_names}
 
@@ -139,7 +138,7 @@ def main():
         if eff in EFFECT_CREATE_ITEM:
             item = num(e.get("effectitemtype"))
             if item > 0 and sid not in spell_creates:
-                bp = num(e.get("effectbasepoints"), 1)
+                bp = num(first(e, "effectbasepointsf", "effectbasepoints", default="1"), 1)
                 spell_creates[sid] = [item, max(1, bp)]
         elif eff in EFFECT_ENCHANT:
             spell_is_enchant.add(sid)
@@ -155,6 +154,7 @@ def main():
     seen = set()
     used_items = set()
     used_profs = set()
+    dropped = 0
     for a in sla:
         skill = num(a.get("skillline"))
         spell = num(a.get("spell"))
@@ -162,6 +162,11 @@ def main():
             continue
         seen.add(spell)
         out = spell_creates.get(spell)
+        # Old or unused recipes reference items that don't exist in this client: skip them.
+        ids = [i for i, _ in spell_reagents[spell]] + ([out[0]] if out else [])
+        if any(i not in item_info for i in ids):
+            dropped += 1
+            continue
         rec = {
             "id": spell,
             "n": spell_name.get(spell, f"Spell {spell}"),
@@ -212,6 +217,7 @@ def main():
 
     print(f"\nWrote {args.out}")
     print(f"  {len(recipes)} recipes, {len(items)} items, {len(used_profs)} professions")
+    print(f"  {dropped} recipes skipped (items missing from this client)")
     if missing:
         print(f"  WARNING: {missing} items had no name in ItemSparse.csv")
 

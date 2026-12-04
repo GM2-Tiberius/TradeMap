@@ -225,3 +225,5 @@ main { flex: 1; display: flex; min-height: 0; }
 .node text.q0 { fill: var(--q0); } .node text.q2 { fill: var(--q2); } .node text.q3 { fill: var(--q3); }
 .node text.q4 { fill: var(--q4); } .node text.q5 { fill: var(--q5); } .node text.q6 { fill: var(--q6); }
 .node.center text { fill: var(--accent); }
+.node text.tog { fill: #0c0d0f; font-size: 13px; font-weight: 700; stroke: none; pointer-events: none; }
+.center-btn { width: 100%; margin-bottom: 12px; color: var(--accent); border-color: var(--accent); }

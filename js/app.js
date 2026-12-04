@@ -49,6 +49,8 @@
   // ---------- State ----------
   const state = {
     sel: null,
+    panel: null,
+    expanded: new Set(),
     mode: 'uses',
     depth: 1,
     view: 'focus',
@@ -166,6 +168,7 @@
       if (!b) return;
       state[key] = parse(b.dataset.v);
       if (state.view === 'whole') state.view = 'focus';
+      resetExpansion();
       render(false);
     });
   }
@@ -200,15 +203,45 @@
     render(false);
   });
 
+  // Children of a node in one direction: +1 = what it crafts, -1 = what it is made from.
+  function childKeys(k, side) {
+    const out = [];
+    if (side > 0) usesOf(k).filter(profOn).forEach((r) => out.push(outKey(r)));
+    else sourcesOf(k).filter(profOn).forEach((r) => r.r.forEach(([id]) => out.push('i' + id)));
+    return [...new Set(out)];
+  }
+
+  // Root starts open; "2 steps" also opens every direct child.
+  function resetExpansion() {
+    state.expanded = new Set(state.sel ? [state.sel] : []);
+    state.panel = null;
+    lastPos.clear();
+    if (state.depth === 2 && state.sel) {
+      const sides = state.mode === 'both' ? [1, -1] : state.mode === 'uses' ? [1] : [-1];
+      sides.forEach((s) => childKeys(state.sel, s).forEach((k) => state.expanded.add(k)));
+    }
+  }
+
   function select(key) {
     if (!key) return;
     state.sel = key;
     state.view = 'focus';
+    resetExpansion();
     render(true);
   }
 
-  window.addEventListener('hashchange', () => { readHash(); if (!state.sel) state.sel = defaultSel(); render(false, true); });
-  window.addEventListener('popstate', () => { readHash(); if (!state.sel) state.sel = defaultSel(); render(false, true); });
+  // Same click opens and closes a node's recipes in place.
+  function toggle(key) {
+    state.panel = key;
+    const opening = !state.expanded.has(key);
+    if (opening) state.expanded.add(key); else state.expanded.delete(key);
+    render(false, false, true);
+    if (opening) fit(true);
+  }
+
+  const onHash = () => { readHash(); if (!state.sel) state.sel = defaultSel(); resetExpansion(); render(false, true); };
+  window.addEventListener('hashchange', onHash);
+  window.addEventListener('popstate', onHash);
 
   // ---------- Graph setup ----------
   const svg = d3.select('#graph');
@@ -229,6 +262,7 @@
 
   let sim = null;
   let curNodes = [];
+  const lastPos = new Map();
   const tip = $('#tip');
 
   function fit(animate) {
@@ -270,11 +304,11 @@
     let capped = false;
     const center = state.sel;
 
-    const addNode = (key, depth, side, recipe) => {
+    const addNode = (key, depth, side, recipe, parent) => {
       let n = nodes.get(key);
       if (!n) {
         if (nodes.size >= NODE_CAP) { capped = true; return null; }
-        n = { key, depth, side, prof: nodeProf(key, recipe), r: nodeRadius(key) };
+        n = { key, depth, side, parent, prof: nodeProf(key, recipe), r: Math.max(7, nodeRadius(key)) };
         nodes.set(key, n);
       }
       return n;
@@ -289,32 +323,41 @@
     c.center = true;
 
     const sides = state.mode === 'both' ? [1, -1] : state.mode === 'uses' ? [1] : [-1];
+    // Walk outward from the root, opening only nodes the user has expanded.
     sides.forEach((side) => {
       let frontier = [center];
-      const expanded = new Set([center]);
-      for (let d = 1; d <= state.depth; d++) {
+      const walked = new Set([center]);
+      while (frontier.length) {
         const next = [];
         frontier.forEach((k) => {
+          if (!state.expanded.has(k)) return;
+          const d = nodes.get(k).depth + 1;
           const recs = (side > 0 ? usesOf(k) : sourcesOf(k)).filter(profOn);
           recs.forEach((r) => {
             if (side > 0) {
               const ok = outKey(r);
-              if (!addNode(ok, d, side, r)) return;
+              if (!addNode(ok, d, side, r, k)) return;
               const q = (r.r.find((x) => 'i' + x[0] === k) || [0, 1])[1];
               addLink(k, ok, r, q);
-              if (!expanded.has(ok)) { expanded.add(ok); next.push(ok); }
+              if (!walked.has(ok)) { walked.add(ok); next.push(ok); }
             } else {
               r.r.forEach(([rid, cnt]) => {
                 const rk = 'i' + rid;
-                if (!addNode(rk, d, side, null)) return;
+                if (!addNode(rk, d, side, null, k)) return;
                 addLink(rk, k, r, cnt);
-                if (!expanded.has(rk)) { expanded.add(rk); next.push(rk); }
+                if (!walked.has(rk)) { walked.add(rk); next.push(rk); }
               });
             }
           });
         });
         frontier = next;
       }
+    });
+    // Mark which nodes can open (+) or are open (-).
+    nodes.forEach((n) => {
+      const dirs = n.center ? sides : [n.side];
+      n.kids = dirs.some((s) => childKeys(n.key, s).length > 0);
+      n.open = state.expanded.has(n.key);
     });
     return { nodes: [...nodes.values()], links: [...links.values()], capped };
   }
@@ -378,6 +421,21 @@
       const counts = {};
       nodes.forEach((n) => { const col = n.side * n.depth; counts[col] = (counts[col] || 0) + 1; });
       nodes.forEach((n) => { if (!n.center) n.y -= ((counts[n.side * n.depth] + 1) * 30) / 2; });
+      // Keep nodes where they were before an expand/collapse; new children start beside their parent.
+      const sorted = nodes.slice().sort((a, b) => a.depth - b.depth);
+      const kidN = {};
+      sorted.forEach((n) => {
+        n.ty = 0;
+        const old = lastPos.get(n.key);
+        const par = n.parent ? lastPos.get(n.parent) || byKey.get(n.parent) : null;
+        if (old) { n.x = old.x; n.y = old.y; n.ty = old.y; }
+        else if (par && lastPos.size) {
+          kidN[n.parent] = (kidN[n.parent] || 0) + 1;
+          n.x = par.x + n.side * colX;
+          n.y = par.y + (kidN[n.parent] - 1) * 28;
+          n.ty = par.y;
+        }
+      });
     }
 
     sim = d3.forceSimulation(nodes).stop();
@@ -389,12 +447,13 @@
         .force('y', d3.forceY(0).strength(0.03));
     } else {
       sim.force('x', d3.forceX((n) => n.side * n.depth * colX).strength(0.9))
-        .force('y', d3.forceY(0).strength(0.02))
+        .force('y', d3.forceY((n) => n.ty || 0).strength(lastPos.size ? 0.06 : 0.02))
         .force('collide', d3.forceCollide((n) => n.r + 9).strength(0.9))
         .force('link', d3.forceLink(links).distance(colX).strength(0.02));
     }
     const ticks = whole ? 320 : 220;
     for (let i = 0; i < ticks; i++) sim.tick();
+    if (!whole) nodes.forEach((n) => lastPos.set(n.key, { x: n.x, y: n.y }));
 
     // Links
     const link = gLinks.selectAll('path').data(links, (d) => d.source.key + '>' + d.target.key + '>' + d.recipe.id)
@@ -414,17 +473,20 @@
         const g = enter.append('g');
         g.append('circle');
         g.append('text');
+        g.append('text').attr('class', 'tog');
         return g;
       })
       .attr('class', (d) => 'node' + (d.center ? ' center' : '') + (d.prof ? '' : ' base'));
     node.select('circle').attr('r', (d) => d.r).attr('fill', (d) => (d.prof ? profColor(d.prof) : null));
-    node.select('text')
+    node.select('text.tog').attr('text-anchor', 'middle').attr('dy', 4)
+      .text((d) => (whole || !d.kids ? '' : d.open ? '\u2212' : '+'));
+    node.select('text:not(.tog)')
       .attr('class', (d) => 'q' + keyQ(d.key))
       .attr('text-anchor', (d) => (d.center ? 'middle' : d.side < 0 ? 'end' : 'start'))
       .attr('dx', (d) => (d.center ? 0 : d.side < 0 ? -(d.r + 5) : d.r + 5))
       .attr('dy', (d) => (d.center ? -(d.r + 8) : 4))
       .text((d) => (whole && !d.label ? '' : (keyKind(d.key) === 's' ? '✦ ' : '') + keyName(d.key)));
-    node.each(function (d) { const t = this.querySelector('text'); d.labelW = t.textContent ? t.getComputedTextLength() : 0; });
+    node.each(function (d) { const t = this.querySelector('text:not(.tog)'); d.labelW = t.textContent ? t.getComputedTextLength() : 0; });
 
     function paint() {
       link.attr('d', edgePath);
@@ -445,15 +507,21 @@
       const nb = new Set(neighbors.get(d.key) || []); nb.add(d.key);
       node.classed('dim', (n) => !nb.has(n.key));
       link.classed('dim', (l) => l.source.key !== d.key && l.target.key !== d.key);
-      if (whole) node.select('text').text((n) => (n.label || nb.has(n.key) ? keyName(n.key) : ''));
+      if (whole) node.select('text:not(.tog)').text((n) => (n.label || nb.has(n.key) ? keyName(n.key) : ''));
       showTip(e, d);
     }).on('mousemove', (e) => moveTip(e))
       .on('mouseleave', () => {
         node.classed('dim', false); link.classed('dim', false);
-        if (whole) node.select('text').text((n) => (n.label ? keyName(n.key) : ''));
+        if (whole) node.select('text:not(.tog)').text((n) => (n.label ? keyName(n.key) : ''));
         tip.hidden = true;
       })
-      .on('click', (e, d) => { e.stopPropagation(); tip.hidden = true; select(d.key); });
+      .on('click', (e, d) => {
+        e.stopPropagation();
+        tip.hidden = true;
+        if (whole) select(d.key);
+        else if (d.kids) toggle(d.key);
+        else { state.panel = d.key; renderPanel(); }
+      });
 
     node.call(d3.drag()
       .on('start', (e, d) => { if (!e.active) sim.alphaTarget(0.2).restart(); d.fx = d.x; d.fy = d.y; })
@@ -532,11 +600,13 @@
         ' <span class="none">(' + RECIPES.filter((r) => r.p === id).length + ')</span></h3>').join('');
       return;
     }
-    const k = state.sel;
+    const k = state.panel || state.sel;
     if (!k) { p.innerHTML = '<div class="none">Search for an item to begin.</div>'; return; }
     const uses = usesOf(k);
     const srcs = sourcesOf(k);
-    let html = '<h1 class="q' + keyQ(k) + '">' + (keyKind(k) === 's' ? '✦ ' : '') + esc(keyName(k)) + '</h1>';
+    let html = (k !== state.sel
+      ? '<button class="btn center-btn" data-center="' + k + '">Center map on this item</button>' : '') +
+      '<h1 class="q' + keyQ(k) + '">' + (keyKind(k) === 's' ? '✦ ' : '') + esc(keyName(k)) + '</h1>';
     if (keyKind(k) === 'i') {
       html += '<div class="meta">Used in ' + uses.length + ' recipe' + (uses.length === 1 ? '' : 's') +
         ' &middot; ' + (srcs.length ? 'crafted by ' + srcs.length : 'not crafted') + '</div>';
@@ -550,6 +620,8 @@
   }
 
   $('#panel').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-center]');
+    if (c) { select(c.dataset.center); return; }
     const t = e.target.closest('[data-k]');
     if (t) select(t.dataset.k);
   });
@@ -587,7 +659,7 @@
   }
 
   // ---------- Render ----------
-  function render(pushHistory, fromHash) {
+  function render(pushHistory, fromHash, keepView) {
     if (!fromHash) writeHash(pushHistory);
     renderToggles();
     renderChips();
@@ -608,7 +680,7 @@
     }
     const g = buildFocus();
     draw(g);
-    const only = g.nodes.length <= 1;
+    const only = g.nodes.length <= 1 && state.expanded.has(state.sel);
     empty.hidden = !only && !g.capped;
     if (only) {
       const dir = state.mode === 'uses' ? 'is not used in any recipe' : state.mode === 'source' ? 'is not crafted' : 'has no recipes';
@@ -617,11 +689,12 @@
       empty.textContent = '';
       empty.hidden = true;
     }
-    fit(false);
+    if (!keepView) fit(false);
   }
 
   readHash();
   if (!state.sel) state.sel = defaultSel();
+  resetExpansion();
   renderFooter();
   render(false);
   window.addEventListener('resize', () => fit(false));
