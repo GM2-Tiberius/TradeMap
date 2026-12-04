@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TradeMap - WoW: Forever</title>
+<meta name="description" content="Click any reagent to see everything it crafts in WoW: Forever, filtered by profession.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">TradeMap <span class="sub">WoW: Forever</span></div>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search an item, e.g. Linen Cloth" autocomplete="off" spellcheck="false">
+    <ul id="results" hidden></ul>
+  </div>
+  <div class="controls">
+    <div class="seg" id="mode">
+      <button data-v="uses" class="on" title="What this item is used to craft">Used in</button>
+      <button data-v="source" title="What this item is crafted from">Made from</button>
+      <button data-v="both" title="Both directions">Both</button>
+    </div>
+    <div class="seg" id="depth">
+      <button data-v="1" class="on" title="Direct recipes only">1 step</button>
+      <button data-v="2" title="Follow the chain one more step">2 steps</button>
+    </div>
+    <button id="wholemap" class="btn" title="Show every recipe for the enabled professions">Whole map</button>
+  </div>
+</header>
+
+<nav id="profbar">
+  <span class="label">Professions</span>
+  <div id="profs"></div>
+  <button class="link" id="profAll">All</button>
+  <button class="link" id="profNone">None</button>
+  <span class="hint">Click to toggle, double-click to show only that one</span>
+</nav>
+
+<main>
+  <section id="graphwrap">
+    <svg id="graph"></svg>
+    <div id="zoom">
+      <button id="zin" title="Zoom in">+</button>
+      <button id="zout" title="Zoom out">&minus;</button>
+      <button id="zfit" title="Fit to view">Fit</button>
+    </div>
+    <div id="empty" hidden></div>
+    <div id="tip" hidden></div>
+  </section>
+  <aside id="panel"></aside>
+</main>
+
+<footer id="foot"></footer>
+
+<script src="js/d3.min.js"></script>
+<script src="data/recipes.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
